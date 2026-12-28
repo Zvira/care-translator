@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="./icons/icon-192.svg">
   <link rel="apple-touch-icon" href="./icons/icon-192.svg">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=3.0">
 </head>
 <body>
   <div class="app-shell">
@@ -19,7 +19,7 @@
     <header class="top-bar">
       <div class="brand-row">
         <div class="brand-title-wrap">
-          <h1 class="app-title">עמדת תרגום ביתית</h1>
+          <h1 class="app-title">עמדת תרגום ביתית <span class="version-tag">v3.0</span></h1>
           <span id="wake-badge" class="status-pill" aria-live="polite">☀️ מסך נשאר דולק</span>
         </div>
         <div class="top-actions">
@@ -420,9 +420,9 @@
         <div class="form-row">
           <label for="mic-preamp-select" class="field-label">הגברת רגישות מיקרופון (לדיבור שקט/חלש):</label>
           <select id="mic-preamp-select" class="text-field">
-            <option value="2.0">רגילה (2x + נרמול אוטומטי)</option>
-            <option value="4.0" selected>מוגברת — מומלץ לדיבור חלש (4x + נרמול אוטומטי)</option>
-            <option value="8.0">רגישות מקסימלית — לחישה / פרקינסון (8x + נרמול אוטומטי)</option>
+            <option value="3.0">רגילה (3x + AGC חי)</option>
+            <option value="6.0" selected>מוגברת — מומלץ לדיבור חלש (6x + AGC חי עד ×40)</option>
+            <option value="12.0">רגישות מקסימלית — לחישה / פרקינסון (12x + AGC חי עד ×40)</option>
           </select>
         </div>
 
@@ -499,6 +499,6 @@
     </div>
   </dialog>
 
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=3.0"></script>
 </body>
 </html>
