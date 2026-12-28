@@ -1,6 +1,6 @@
 // Service Worker v3: Network-first with automatic cache cleanup so updates take effect immediately
 
-const CACHE_NAME = 'carebridge-v3';
+const CACHE_NAME = 'carebridge-v3.1';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
