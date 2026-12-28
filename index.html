@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl" data-font-size="large">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1D4ED8">
+  <meta name="description" content="עמדת תרגום ביתית נגישה לעברית ושפות הודיות — קול, טקסט ולוח צרכים מהיר">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>עמדת תרגום ביתית | CareBridge</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon-192.svg">
+  <link rel="apple-touch-icon" href="./icons/icon-192.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Utility Header -->
+    <header class="top-bar">
+      <div class="brand-row">
+        <div class="brand-title-wrap">
+          <h1 class="app-title">עמדת תרגום ביתית</h1>
+          <span id="wake-badge" class="status-pill" aria-live="polite">☀️ מסך נשאר דולק</span>
+        </div>
+        <div class="top-actions">
+          <button type="button" id="install-pwa-btn" class="icon-pill accent-pill" hidden>
+            📲 התקן אפליקציה
+          </button>
+          <button type="button" id="open-settings-btn" class="icon-btn" aria-label="הגדרות ומיקרופון">
+            <span aria-hidden="true">⚙️</span>
+            <span class="btn-label-sm">הגדרות</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Quick Controls Strip: Language, Boost, Speed, Font Size -->
+      <div class="controls-strip">
+        <div class="control-group lang-picker-wrap">
+          <label for="caregiver-lang-select" class="visually-hidden">שפת המטפלת</label>
+          <select id="caregiver-lang-select" class="lang-select">
+            <!-- Populated by app.js -->
+          </select>
+        </div>
+
+        <button type="button" id="boost-btn" class="chip-btn" aria-pressed="true">
+          🔊 הגברה: חזק
+        </button>
+
+        <button type="button" id="speed-btn" class="chip-btn" aria-pressed="false">
+          🐢 קצב: רגיל
+        </button>
+
+        <button type="button" id="font-btn" class="chip-btn">
+          א+ גדול
+        </button>
+      </div>
+    </header>
+
+    <!-- Primary Mode Tabs -->
+    <nav class="mode-tabs" aria-label="מצבי עבודה" role="tablist">
+      <button type="button" role="tab" id="tab-voice" aria-selected="true" aria-controls="panel-voice" class="tab-btn active">
+        <span aria-hidden="true">🎙️</span>
+        <span>שיחה קולית</span>
+      </button>
+      <button type="button" role="tab" id="tab-text" aria-selected="false" aria-controls="panel-text" class="tab-btn">
+        <span aria-hidden="true">⌨️</span>
+        <span>טקסט ותרגום</span>
+      </button>
+      <button type="button" role="tab" id="tab-needs" aria-selected="false" aria-controls="panel-needs" class="tab-btn">
+        <span aria-hidden="true">⚡</span>
+        <span>לוח צרכים</span>
+      </button>
+    </nav>
+
+    <!-- Main Workspace -->
+    <main class="main-content">
+      <!-- Setup / API Key Warning Banner (shown until API key is configured) -->
+      <div id="api-setup-banner" class="setup-banner" hidden>
+        <div class="setup-banner-text">
+          <strong>חיבור מהיר ל-Gemini AI נדרש לתרגום קולי וטקסטואלי</strong>
+          <p>הוצא מפתח חינמי ב-Google AI Studio בדקה אחת והדבק בהגדרות (לוח הצרכים המהיר עובד גם בלי מפתח).</p>
+        </div>
+        <button type="button" id="banner-open-settings-btn" class="primary-btn">
+          🔑 הגדר מפתח ובדוק מיקרופון
+        </button>
+      </div>
+
+      <!-- Insecure Context Warning (e.g., opened via file://) -->
+      <div id="insecure-banner" class="error-banner" role="alert" hidden>
+        <strong>⚠️ המיקרופון חסום בכתובת זו</strong>
+        <p>פתחת את הקובץ ישירות מהזיכרון (<code>file://</code>) או מחיבור לא מאובטח. כדי שהמיקרופון יעבוד באנדרואיד, פתח דרך כתובת <code>HTTPS</code> (GitHub Pages / Netlify) או <code>localhost</code>.</p>
+      </div>
+
+      <!-- ==================== TAB 1: VOICE TRANSLATION ==================== -->
+      <section id="panel-voice" role="tabpanel" aria-labelledby="tab-voice" class="tab-panel active">
+        <!-- Active Result / Live Recording Stage -->
+        <div id="voice-stage" class="result-stage">
+          <!-- Idle Welcome State -->
+          <div id="stage-idle" class="stage-card stage-idle">
+            <div class="idle-icon" aria-hidden="true">🗣️</div>
+            <h2>מוכן לתרגום</h2>
+            <p class="idle-hint">
+              <strong>אבא / עברית:</strong> לחץ על הכפתור <span class="text-blue">הכחול</span>, דבר בטבעיות (גם חלש או לאט), ולחץ שוב לעצירה.
+            </p>
+            <p class="idle-hint" dir="ltr" lang="en-IN" id="caregiver-idle-hint">
+              <strong>Caregiver (English):</strong> Tap the <span class="text-green">Green</span> button, speak, and tap again to stop.
+            </p>
+            <div class="engine-badge-row">
+              <span id="engine-pill" class="meta-pill">🎙️ מנוע: Gemini אודיו ישיר (מתאים לדיבור חלש)</span>
+            </div>
+          </div>
+
+          <!-- Active Recording Live Meter State -->
+          <div id="stage-recording" class="stage-card stage-recording" hidden>
+            <div class="rec-header">
+              <span class="rec-dot" aria-hidden="true"></span>
+              <span id="rec-speaker-label" class="rec-speaker">מקליט עברית...</span>
+              <span id="rec-timer" class="rec-timer" dir="ltr">00:00</span>
+            </div>
+
+            <div class="meter-bars" id="meter-bars" aria-hidden="true">
+              <span class="bar"></span><span class="bar"></span><span class="bar"></span>
+              <span class="bar"></span><span class="bar"></span><span class="bar"></span>
+              <span class="bar"></span><span class="bar"></span><span class="bar"></span>
+              <span class="bar"></span><span class="bar"></span><span class="bar"></span>
+            </div>
+
+            <div class="rec-level-readout">
+              <span>עוצמת קליטה מהמיקרופון:</span>
+              <strong id="rec-level-pct" dir="ltr">0%</strong>
+            </div>
+
+            <p id="live-stt-preview" class="live-preview" hidden></p>
+
+            <button type="button" id="cancel-rec-btn" class="ghost-btn">
+              ✖️ בטל הקלטה
+            </button>
+          </div>
+
+          <!-- Processing Spinner State -->
+          <div id="stage-processing" class="stage-card stage-processing" hidden>
+            <div class="spinner" aria-hidden="true"></div>
+            <h2 id="processing-title">מפענח, מתקן לפי הקשר ומתרגם...</h2>
+            <p id="processing-diag" class="diag-line"></p>
+          </div>
+
+          <!-- Error Card State -->
+          <div id="stage-error" class="stage-card stage-error" role="alert" hidden>
+            <h2 class="error-title">לא הצלחתי להשלים את התרגום</h2>
+            <p id="error-message" class="error-body"></p>
+            <p id="error-diag" class="diag-line"></p>
+            <div class="card-actions">
+              <button type="button" id="error-play-raw-btn" class="secondary-btn" hidden>
+                ▶️ שמע מה המיקרופון הקליט
+              </button>
+              <button type="button" id="error-open-settings-btn" class="secondary-btn">
+                ⚙️ בדוק הגדרות ומיקרופון
+              </button>
+            </div>
+          </div>
+
+          <!-- Translation Result Card -->
+          <article id="stage-result" class="stage-card stage-result" hidden>
+            <div class="result-meta-bar">
+              <span id="result-direction-badge" class="speaker-badge"></span>
+              <span id="result-repaired-badge" class="repaired-badge" hidden>✨ הושלם ותוקן לפי הקשר</span>
+              <span id="result-diag" class="diag-chip"></span>
+            </div>
+
+            <!-- Main Large Translated Output -->
+            <div class="translation-box">
+              <div class="box-label" id="result-target-label">תרגום</div>
+              <p id="result-translation" class="translation-text"></p>
+              <p id="result-transliteration" class="transliteration-text" dir="ltr" hidden></p>
+            </div>
+
+            <!-- Source (Repaired + Raw if repaired) -->
+            <div class="source-box">
+              <div class="box-label" id="result-source-label">מה נאמר</div>
+              <p id="result-repaired" class="source-text"></p>
+              <p id="result-raw" class="raw-heard-text" hidden></p>
+              <p id="result-clarification" class="clarification-note" hidden></p>
+            </div>
+
+            <!-- Action Controls on Result Card -->
+            <div class="card-actions">
+              <button type="button" id="replay-tts-btn" class="primary-btn">
+                🔊 השמע שוב
+              </button>
+              <button type="button" id="stop-audio-btn" class="secondary-btn">
+                ⏹️ עצור שמע
+              </button>
+              <button type="button" id="edit-result-btn" class="secondary-btn">
+                ✏️ ערוך ותרגם
+              </button>
+              <button type="button" id="play-raw-recording-btn" class="ghost-btn" hidden>
+                ▶️ שמע הקלטה שלי
+              </button>
+            </div>
+          </article>
+        </div>
+
+        <!-- Conversation History -->
+        <section class="history-section" aria-label="היסטוריית שיחה">
+          <div class="history-header">
+            <h2>שיחה אחרונה</h2>
+            <button type="button" id="clear-history-btn" class="text-btn" hidden>נקה היסטוריה</button>
+          </div>
+          <ul id="history-list" class="history-list" role="list"></ul>
+        </section>
+
+        <!-- Giant Dual Recording Dock (Sticky Bottom for Effortless 1-Tap Use) -->
+        <div class="voice-dock">
+          <button type="button" id="btn-record-he" class="mic-btn mic-btn-he" aria-pressed="false">
+            <span class="mic-icon" aria-hidden="true">🎙️</span>
+            <span class="mic-title">אבא / עברית</span>
+            <span class="mic-sub" id="btn-record-he-sub">לחץ לדיבור</span>
+          </button>
+
+          <button type="button" id="btn-record-cg" class="mic-btn mic-btn-cg" aria-pressed="false">
+            <span class="mic-icon" aria-hidden="true">🎙️</span>
+            <span class="mic-title" id="btn-record-cg-title">מטפלת / English</span>
+            <span class="mic-sub" id="btn-record-cg-sub" dir="ltr" lang="en-IN">Tap to Speak</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: TEXT + TRANSLATION ==================== -->
+      <section id="panel-text" role="tabpanel" aria-labelledby="tab-text" class="tab-panel" hidden>
+        <div class="text-translator-card">
+          <div class="text-dir-bar">
+            <button type="button" id="text-dir-he" class="dir-pill active" aria-pressed="true">
+              עברית ← <span class="cg-lang-short">אנגלית</span>
+            </button>
+            <button type="button" id="text-dir-cg" class="dir-pill" aria-pressed="false">
+              <span class="cg-lang-short">אנגלית</span> ← עברית
+            </button>
+          </div>
+
+          <label for="text-input" id="text-input-label" class="field-label">
+            הקלד או הדבק הודעה בעברית:
+          </label>
+          <textarea
+            id="text-input"
+            class="text-input"
+            rows="4"
+            placeholder="לדוגמה: בשעה 14:00 צריך לתת חצי כדור עם כוס מים..."
+          ></textarea>
+
+          <div class="text-actions">
+            <button type="button" id="text-translate-btn" class="primary-btn large-action">
+              ✨ תרגם והשמע בקול
+            </button>
+            <button type="button" id="text-clear-btn" class="secondary-btn">
+              נקה
+            </button>
+          </div>
+
+          <div id="text-output-card" class="text-output-card" hidden>
+            <div class="result-meta-bar">
+              <span id="text-out-label" class="speaker-badge"></span>
+              <span id="text-repaired-badge" class="repaired-badge" hidden>✨ תוקן לפי הקשר</span>
+            </div>
+            <p id="text-output-translation" class="translation-text"></p>
+            <p id="text-output-transliteration" class="transliteration-text" dir="ltr" hidden></p>
+            <div class="card-actions">
+              <button type="button" id="text-replay-btn" class="primary-btn">🔊 השמע שוב</button>
+              <button type="button" id="text-fullscreen-btn" class="secondary-btn">📺 הצג בגדול על כל המסך</button>
+              <button type="button" id="text-copy-btn" class="ghost-btn">📋 העתק</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: QUICK NEEDS BOARD ==================== -->
+      <section id="panel-needs" role="tabpanel" aria-labelledby="tab-needs" class="tab-panel" hidden>
+        <div class="needs-header">
+          <div>
+            <h2>לוח צרכים מהיר</h2>
+            <p class="needs-subtitle">לחיצה אחת מציגה כרטיס ענק בשתי השפות ומשמיעה מיד למטפלת</p>
+          </div>
+          <button type="button" id="open-add-card-btn" class="secondary-btn">
+            ➕ הוסף כרטיס מותאם
+          </button>
+        </div>
+        <div id="needs-grid" class="needs-grid">
+          <!-- Populated by app.js -->
+        </div>
+      </section>
+    </main>
+
+    <!-- Centralized Live Region Announcer -->
+    <div id="sr-polite" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+    <div id="sr-assertive" class="visually-hidden" aria-live="assertive" aria-atomic="true"></div>
+  </div>
+
+  <!-- ==================== MODAL 1: FULL-SCREEN FLASHCARD ==================== -->
+  <dialog id="flashcard-dialog" class="modal-dialog flashcard-dialog" closedby="any" aria-labelledby="flashcard-title">
+    <div class="flashcard-inner">
+      <div class="flashcard-emoji" id="flashcard-emoji" aria-hidden="true">💧</div>
+      <h1 id="flashcard-title" class="flashcard-he"></h1>
+      <hr class="flashcard-divider">
+      <p id="flashcard-target" class="flashcard-target"></p>
+      <p id="flashcard-translit" class="transliteration-text" dir="ltr" hidden></p>
+      <div class="flashcard-actions">
+        <button type="button" id="flashcard-speak-btn" class="primary-btn large-action" autofocus>
+          🔊 השמע שוב למטפלת
+        </button>
+        <form method="dialog">
+          <button type="submit" value="close" class="secondary-btn large-action">
+            ✖️ סגור
+          </button>
+        </form>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ==================== MODAL 2: EDIT & RE-TRANSLATE ==================== -->
+  <dialog id="edit-dialog" class="modal-dialog" closedby="any" aria-labelledby="edit-dialog-title">
+    <div class="modal-header">
+      <h1 id="edit-dialog-title">עריכת משפט ותרגום מחדש</h1>
+      <form method="dialog">
+        <button type="submit" class="icon-close-btn" aria-label="סגור">✖️</button>
+      </form>
+    </div>
+    <div class="modal-body">
+      <label for="edit-source-input" class="field-label">תקן מילה או השלם את המשפט:</label>
+      <textarea id="edit-source-input" class="text-input" rows="3" autofocus></textarea>
+      <div class="modal-footer-actions">
+        <button type="button" id="edit-submit-btn" class="primary-btn">✨ תרגם והשמע מחדש</button>
+        <form method="dialog">
+          <button type="submit" value="cancel" class="secondary-btn">ביטול</button>
+        </form>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ==================== MODAL 3: ADD CUSTOM QUICK-NEED CARD ==================== -->
+  <dialog id="add-card-dialog" class="modal-dialog" closedby="any" aria-labelledby="add-card-title">
+    <div class="modal-header">
+      <h1 id="add-card-title">הוספת כרטיס צורך מותאם</h1>
+      <form method="dialog">
+        <button type="submit" class="icon-close-btn" aria-label="סגור">✖️</button>
+      </form>
+    </div>
+    <div class="modal-body">
+      <div class="form-row">
+        <label for="custom-card-emoji" class="field-label">אייקון (אמוג׳י):</label>
+        <input id="custom-card-emoji" type="text" class="text-field short-field" value="💊" maxlength="4">
+      </div>
+      <div class="form-row">
+        <label for="custom-card-he" class="field-label">משפט בעברית (למשל שם תרופה או שגרה):</label>
+        <input id="custom-card-he" type="text" class="text-field" placeholder="לדוגמה: צריך לקחת כדור דופיקר עכשיו" required>
+      </div>
+      <div class="form-row">
+        <label for="custom-card-target" class="field-label">תרגום (אופציונלי — אם ריק, יתורגם אוטומטית ע״י Gemini):</label>
+        <input id="custom-card-target" type="text" class="text-field" dir="ltr" placeholder="Optional — leave blank for auto-translation">
+      </div>
+      <div class="form-row checkbox-row">
+        <input id="custom-card-urgent" type="checkbox">
+        <label for="custom-card-urgent">הדגש ככרטיס דחוף (צבע בולט)</label>
+      </div>
+      <p id="add-card-status" class="status-note" aria-live="polite"></p>
+      <div class="modal-footer-actions">
+        <button type="button" id="save-custom-card-btn" class="primary-btn">💾 שמור כרטיס</button>
+        <form method="dialog">
+          <button type="submit" value="cancel" class="secondary-btn">ביטול</button>
+        </form>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ==================== MODAL 4: SETTINGS & MIC DIAGNOSTICS ==================== -->
+  <dialog id="settings-dialog" class="modal-dialog settings-dialog" closedby="any" aria-labelledby="settings-title">
+    <div class="modal-header">
+      <h1 id="settings-title">⚙️ הגדרות, מיקרופון ומפתח AI</h1>
+      <form method="dialog">
+        <button type="submit" class="icon-close-btn" aria-label="סגור הגדרות">✖️</button>
+      </form>
+    </div>
+
+    <div class="modal-body settings-body">
+      <!-- Section 1: Gemini API Key -->
+      <section class="settings-card">
+        <h2>1. מפתח Gemini API (חינמי ב-Google AI Studio)</h2>
+        <ol class="guide-steps">
+          <li>היכנס אל <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/apikey</a> עם חשבון Google.</li>
+          <li>לחץ על <strong>Create API Key</strong> והעתק את המפתח.</li>
+          <li>הדבק כאן ולחץ על <strong>בדוק חיבור</strong> (המפתח נשמר רק על הטלפון הזה).</li>
+        </ol>
+
+        <div class="form-row">
+          <label for="api-key-input" class="field-label">מפתח Gemini API:</label>
+          <div class="input-with-btn">
+            <input id="api-key-input" type="password" class="text-field" dir="ltr" autocomplete="off" placeholder="AIza...">
+            <button type="button" id="toggle-key-vis-btn" class="secondary-btn">👁️</button>
+          </div>
+        </div>
+
+        <div class="inline-actions">
+          <button type="button" id="test-api-btn" class="primary-btn">✅ בדוק ושמור מפתח</button>
+          <span id="api-test-status" class="status-note" aria-live="polite"></span>
+        </div>
+      </section>
+
+      <!-- Section 2: Microphone Selection & 3-Second Live Test -->
+      <section class="settings-card">
+        <h2>2. מיקרופון ורגישות לדיבור חלש (פרקינסון)</h2>
+
+        <div class="form-row">
+          <label for="mic-device-select" class="field-label">בחירת מיקרופון:</label>
+          <div class="input-with-btn">
+            <select id="mic-device-select" class="text-field">
+              <option value="">מיקרופון ברירת מחדל של המכשיר</option>
+            </select>
+            <button type="button" id="refresh-mics-btn" class="secondary-btn">🔄 רענן</button>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <label for="mic-preamp-select" class="field-label">הגברת רגישות מיקרופון (לדיבור שקט/חלש):</label>
+          <select id="mic-preamp-select" class="text-field">
+            <option value="1.0">רגילה (1x)</option>
+            <option value="2.2" selected>מוגברת — מומלץ לדיבור חלש (2.2x)</option>
+            <option value="3.8">רגישות מקסימלית — לחישה / פרקינסון (3.8x)</option>
+          </select>
+        </div>
+
+        <div class="form-row checkbox-row">
+          <input id="disable-ns-checkbox" type="checkbox" checked>
+          <label for="disable-ns-checkbox">
+            בטל סינון רעשים אגרסיבי (מומלץ! מונע מהטלפון "לבלוע" דיבור שקט או צרוד)
+          </label>
+        </div>
+
+        <div class="mic-test-box">
+          <button type="button" id="mic-test-btn" class="secondary-btn">
+            🎤 בדיקת מיקרופון (3 שניות + השמעה)
+          </button>
+          <div id="mic-test-meter" class="mic-test-meter" hidden>
+            <div id="mic-test-bar" class="mic-test-bar"></div>
+          </div>
+          <p id="mic-test-result" class="status-note" aria-live="polite"></p>
+        </div>
+      </section>
+
+      <!-- Section 3: AI & Voice Engine -->
+      <section class="settings-card">
+        <h2>3. מנוע זיהוי, תרגום והקראה</h2>
+
+        <div class="form-row">
+          <label for="rec-engine-select" class="field-label">שיטת זיהוי דיבור:</label>
+          <select id="rec-engine-select" class="text-field">
+            <option value="gemini-audio" selected>🎙️ Gemini אודיו ישיר (הכי מדויק לפרקינסון ומבטא הודי)</option>
+            <option value="browser-stt">⚡ זיהוי Google חי + תיקון ותרגום ב-Gemini</option>
+          </select>
+        </div>
+
+        <div class="form-row">
+          <label for="ai-model-select" class="field-label">מודל Gemini:</label>
+          <select id="ai-model-select" class="text-field">
+            <option value="gemini-helium" selected>Gemini Helium (מומלץ — מהיר ומדויק מאוד)</option>
+            <option value="gemini-4-neon">Gemini 4 Neon (עומק מרבי לדיבור קשה להבנה)</option>
+            <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (מהירות מרבית / חיסכון)</option>
+          </select>
+        </div>
+
+        <div class="form-row">
+          <label for="tts-engine-select" class="field-label">איכות הקראה קולית (TTS):</label>
+          <select id="tts-engine-select" class="text-field">
+            <option value="gemini-tts" selected>🔊 Gemini 3.8 TTS (קול טבעי וברור בעברית ובשפות הודיות + גיבוי מכשיר)</option>
+            <option value="browser-tts">⚡ הקראה מובנית של הטלפון (מיידית וללא שימוש ב-API)</option>
+          </select>
+        </div>
+      </section>
+
+      <!-- Section 4: Custom Medications & Household Glossary -->
+      <section class="settings-card">
+        <h2>4. מילון תרופות ושמות אישיים (משפר מאוד את הדיוק!)</h2>
+        <label for="glossary-input" class="field-label">
+          רשום שמות תרופות של אבא, בני משפחה, שם המטפלת וביטויים קבועים בבית:
+        </label>
+        <textarea
+          id="glossary-input"
+          class="text-input"
+          rows="4"
+          placeholder="לדוגמה:
+תרופות: דופיקר, סינמט, מדופר, אזילקט
+בני משפחה: אבירן, דנה, סבתא רחל
+שגרה: הליכון, כסא גלגלים, פיזיותרפיה"
+        ></textarea>
+      </section>
+
+      <div class="modal-footer-actions sticky-footer">
+        <button type="button" id="save-settings-btn" class="primary-btn large-action">
+          💾 שמור וסגור
+        </button>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
