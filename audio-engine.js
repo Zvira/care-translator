@@ -1,5 +1,5 @@
 // Rock-solid Web Audio PCM 16kHz Mono WAV Recorder + Master Boosted Speech Audio Player
-// Designed specifically for quiet/hoarse Parkinson's voices and loud, crystal-clear caregiver playback.
+// Tuned specifically for soft/weak Parkinson's speech, quiet PC/Android mics, and loud caregiver playback.
 
 export class WavMicRecorder {
   constructor() {
@@ -12,9 +12,10 @@ export class WavMicRecorder {
     this.sampleRate = 48000;
     this.isRecording = false;
     this.startTime = 0;
-    this.peakLevel = 0;
+    this.maxDbPercent = 0;
+    this.rawPeak = 0;
     this.onLevel = null;
-    this.preampGain = 2.0;
+    this.preampGain = 4.0;
     this.sessionId = 0;
   }
 
@@ -32,16 +33,17 @@ export class WavMicRecorder {
 
   async start({
     deviceId = '',
-    preampGain = 2.0,
+    preampGain = 4.0,
     disableNoiseSuppression = true,
     onLevel = null,
   } = {}) {
-    // Always cleanly stop any previous capture and allocate brand-new state
+    // Cleanly stop any previous capture and allocate brand-new state
     this.abort();
     this.sessionId += 1;
     const currentSession = this.sessionId;
     this.chunks = [];
-    this.peakLevel = 0;
+    this.maxDbPercent = 0;
+    this.rawPeak = 0;
     this.preampGain = preampGain;
     this.onLevel = onLevel;
 
@@ -55,11 +57,13 @@ export class WavMicRecorder {
       throw new Error('הדפדפן הזה אינו תומך בהקלטת מיקרופון (getUserMedia).');
     }
 
+    // CRITICAL: Keep autoGainControl: true so OS/hardware mic preamp amplifies quiet speech!
+    // Disable aggressive noiseSuppression when requested so weak/hoarse Parkinson's voices aren't gated out.
     const audioConstraints = {
       channelCount: 1,
       echoCancellation: false,
       noiseSuppression: !disableNoiseSuppression,
-      autoGainControl: !disableNoiseSuppression,
+      autoGainControl: true,
     };
     if (deviceId) {
       audioConstraints.deviceId = { exact: deviceId };
@@ -69,7 +73,6 @@ export class WavMicRecorder {
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
     } catch (err) {
-      // If exact deviceId failed (e.g., unplugged Bluetooth mic), retry with default mic
       if (deviceId && (err.name === 'OverconstrainedError' || err.name === 'NotFoundError')) {
         delete audioConstraints.deviceId;
         stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
@@ -102,22 +105,27 @@ export class WavMicRecorder {
       if (!this.isRecording || currentSession !== this.sessionId) return;
       this.chunks.push(floatSamples);
 
-      // Compute RMS & peak with preamp applied for live meter feedback
+      // Compute RMS & peak in logarithmic dBFS (realistic human voice sensitivity!)
       let sumSq = 0;
-      let peak = 0;
+      let chunkRawPeak = 0;
       const gain = this.preampGain;
       for (let i = 0; i < floatSamples.length; i += 2) {
-        const s = Math.min(1, Math.abs(floatSamples[i] * gain));
-        sumSq += s * s;
-        if (s > peak) peak = s;
+        const rawAbs = Math.abs(floatSamples[i]);
+        if (rawAbs > chunkRawPeak) chunkRawPeak = rawAbs;
+        const boosted = Math.min(1, rawAbs * gain);
+        sumSq += boosted * boosted;
       }
+      if (chunkRawPeak > this.rawPeak) this.rawPeak = chunkRawPeak;
+
       const rms = Math.sqrt(sumSq / (floatSamples.length / 2));
-      if (peak > this.peakLevel) this.peakLevel = peak;
+      // Convert RMS to perceptual dBFS scale: -58 dB => 0%, -6 dB => 100%
+      const db = rms > 1e-6 ? 20 * Math.log10(rms) : -100;
+      const normalized = Math.max(0, Math.min(1, (db + 58) / 52));
+      const pct = Math.round(normalized * 100);
+      if (pct > this.maxDbPercent) this.maxDbPercent = pct;
 
       if (this.onLevel) {
-        // Normalize perceptual meter 0..1
-        const level = Math.min(1, Math.pow(rms * 2.4, 0.75));
-        this.onLevel(level, Math.round(level * 100));
+        this.onLevel(normalized, pct);
       }
     };
 
@@ -133,7 +141,6 @@ export class WavMicRecorder {
           }
         };
         this.sourceNode.connect(worklet);
-        // Connect via zero-gain sink so Android Chrome always keeps audio graph ticking
         const silentSink = this.audioContext.createGain();
         silentSink.gain.value = 0;
         worklet.connect(silentSink);
@@ -174,7 +181,8 @@ export class WavMicRecorder {
     const capturedChunks = this.chunks;
     const sourceSampleRate = this.sampleRate;
     const preampGain = this.preampGain;
-    const peakLevel = this.peakLevel;
+    const peakPercent = this.maxDbPercent;
+    const rawPeak = this.rawPeak;
 
     this._cleanupNodes();
     this.chunks = [];
@@ -185,14 +193,16 @@ export class WavMicRecorder {
         wavBase64: '',
         durationSec,
         peakPercent: 0,
+        rawPeak: 0,
+        appliedGain: 1,
         sizeKb: 0,
       };
     }
 
     const merged = mergeFloat32(capturedChunks);
     const downsampled = downsampleTo16k(merged, sourceSampleRate);
-    const boosted = applySoftPreamp(downsampled, preampGain);
-    const wavBytes = encodeWav16BitMono(boosted, 16000);
+    const { samples: normalizedSamples, appliedGain } = normalizeSpeechAudio(downsampled, preampGain);
+    const wavBytes = encodeWav16BitMono(normalizedSamples, 16000);
     const wavBlob = new Blob([wavBytes], { type: 'audio/wav' });
     const wavBase64 = uint8ToBase64(wavBytes);
 
@@ -200,7 +210,9 @@ export class WavMicRecorder {
       wavBlob,
       wavBase64,
       durationSec,
-      peakPercent: Math.min(100, Math.round(peakLevel * 100)),
+      peakPercent,
+      rawPeak,
+      appliedGain,
       sizeKb: Math.max(1, Math.round(wavBytes.byteLength / 1024)),
     };
   }
@@ -281,24 +293,40 @@ function downsampleTo16k(buffer, inputRate) {
   return result;
 }
 
-function applySoftPreamp(samples, gain) {
-  const out = new Float32Array(samples.length);
-  // Check raw peak for gentle auto-leveling of very quiet speech (Parkinson's hypophonia)
-  let rawPeak = 0;
-  for (let i = 0; i < samples.length; i++) {
-    const a = Math.abs(samples[i]);
-    if (a > rawPeak) rawPeak = a;
+// High-pass DC/rumble removal + automatic studio-level peak normalization (up to 35x for very quiet voices!)
+function normalizeSpeechAudio(samples, minPreampGain) {
+  const n = samples.length;
+  const filtered = new Float32Array(n);
+
+  // 1-pole high-pass filter (~80 Hz at 16 kHz) removes DC offset and AC/fan hum before boosting
+  const alpha = 0.969;
+  let prevX = 0;
+  let prevY = 0;
+  let peak = 0;
+
+  for (let i = 0; i < n; i++) {
+    const x = samples[i];
+    const y = alpha * (prevY + x - prevX);
+    prevX = x;
+    prevY = y;
+    filtered[i] = y;
+    const absY = Math.abs(y);
+    if (absY > peak) peak = absY;
   }
-  let effectiveGain = gain;
-  if (rawPeak > 0.004 && rawPeak * effectiveGain < 0.35) {
-    effectiveGain = Math.min(6.0, 0.45 / rawPeak);
+
+  // Automatically normalize quiet speech to ~0.88 peak (up to 35x gain!), without boosting dead zero
+  let appliedGain = minPreampGain;
+  if (peak > 0.0005) {
+    const targetGain = 0.88 / peak;
+    appliedGain = Math.min(35.0, Math.max(minPreampGain, targetGain));
   }
-  for (let i = 0; i < samples.length; i++) {
-    const v = samples[i] * effectiveGain;
-    // Smooth soft-clipper prevents harsh digital distortion
-    out[i] = Math.tanh(v);
+
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    // Soft tanh limiter gives loud, punchy, clipping-free speech
+    out[i] = Math.tanh(filtered[i] * appliedGain);
   }
-  return out;
+  return { samples: out, appliedGain: Number(appliedGain.toFixed(1)) };
 }
 
 function encodeWav16BitMono(samples, sampleRate) {
@@ -310,13 +338,13 @@ function encodeWav16BitMono(samples, sampleRate) {
   view.setUint32(4, 36 + dataLength, true);
   writeAscii(view, 8, 'WAVE');
   writeAscii(view, 12, 'fmt ');
-  view.setUint32(16, 16, true); // PCM header size
-  view.setUint16(20, 1, true); // Linear PCM
-  view.setUint16(22, 1, true); // Mono
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
   view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true); // Byte rate
-  view.setUint16(32, 2, true); // Block align
-  view.setUint16(34, 16, true); // Bits per sample
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
   writeAscii(view, 36, 'data');
   view.setUint32(40, dataLength, true);
 
@@ -422,7 +450,6 @@ export class BoostedAudioPlayer {
     source.buffer = decoded;
     source.playbackRate.value = playbackRate;
 
-    // Speech clarity chain: high-pass rumble cut -> 2.8kHz voice clarity -> compressor -> clean boost
     const highpass = ctx.createBiquadFilter();
     highpass.type = 'highpass';
     highpass.frequency.value = 90;
