@@ -1,9 +1,6 @@
-// CareBridge Audio Engine v3.0
-// Fixes quiet Windows/Android microphones via:
-// 1. Native Chrome WebRTC AGC (echoCancellation + autoGainControl enabled by default)
-// 2. Real-time adaptive software preamp (up to 40x / +32 dB) + DC/80Hz high-pass filter
-// 3. Peak-based studio WAV normalization targeting -1 dBFS with soft tanh limiting
-// 4. Transparent raw hardware dB telemetry so weak/wrong mic selection is obvious immediately
+// CareBridge Audio Engine v3.1
+// Crystal-clear 24kHz Mono WAV capture (no blurry WebRTC AEC artifacts, no tanh fuzz)
+// + clean linear peak normalization + separate clean playback for mic monitoring vs boosted TTS playback.
 
 export class WavMicRecorder {
   constructor() {
@@ -39,7 +36,7 @@ export class WavMicRecorder {
 
   async start({
     deviceId = '',
-    preampGain = 6.0,
+    preampGain = 4.0,
     disableNoiseSuppression = true,
     onLevel = null,
   } = {}) {
@@ -49,7 +46,7 @@ export class WavMicRecorder {
     this.chunks = [];
     this.maxDbPercent = 0;
     this.rawPeak = 0;
-    this.basePreampGain = Math.max(2.0, Number(preampGain) || 6.0);
+    this.basePreampGain = Math.max(1.5, Number(preampGain) || 4.0);
     this.liveGain = this.basePreampGain;
     this.onLevel = onLevel;
     this.activeMicLabel = '';
@@ -64,13 +61,12 @@ export class WavMicRecorder {
       throw new Error('הדפדפן הזה אינו תומך בהקלטת מיקרופון (getUserMedia).');
     }
 
-    // IMPORTANT: Keep echoCancellation: true AND autoGainControl: true so Chromium activates
-    // its hardware/WebRTC Automatic Gain Control preamp (turning both off bypasses AGC on Windows/Android!).
-    // Keep noiseSuppression controllable (off by default so quiet/hoarse Parkinson's voices aren't gated out).
+    // Keep autoGainControl: true for strong mic pickup,
+    // keep echoCancellation: false to avoid blurry/underwater WebRTC spectral artifacts!
     const audioConstraints = {
       channelCount: 1,
       autoGainControl: true,
-      echoCancellation: true,
+      echoCancellation: false,
       noiseSuppression: !disableNoiseSuppression,
     };
     if (deviceId) {
@@ -112,10 +108,10 @@ export class WavMicRecorder {
     this.sampleRate = this.audioContext.sampleRate;
     this.sourceNode = this.audioContext.createMediaStreamSource(stream);
 
-    // 1-pole highpass state for live meter so DC offset never fakes volume or messes with AGC
+    // Gentle 1-pole DC removal for accurate live meter
     let hpPrevX = 0;
     let hpPrevY = 0;
-    const hpAlpha = 0.985;
+    const hpAlpha = 0.99;
 
     const handlePcmBuffer = (floatSamples) => {
       if (!this.isRecording || currentSession !== this.sessionId) return;
@@ -137,22 +133,19 @@ export class WavMicRecorder {
       if (chunkPeak > this.rawPeak) this.rawPeak = chunkPeak;
       const rawRms = Math.sqrt(sumSqRaw / len);
 
-      // Live Adaptive AGC: if hardware mic is quiet (e.g. peak 0.005..0.05), smoothly ramp live gain up to 40x!
-      if (chunkPeak > 0.0008) {
-        const desiredGain = Math.min(40.0, Math.max(this.basePreampGain, 0.55 / chunkPeak));
-        // Fast attack (drop gain quickly on loud shouts), smooth release (raise gain on soft speech)
-        const rate = desiredGain < this.liveGain ? 0.35 : 0.12;
+      // Smooth adaptive meter gain so normal speech reads 50%-85% naturally
+      if (chunkPeak > 0.001) {
+        const desiredGain = Math.min(20.0, Math.max(this.basePreampGain, 0.5 / chunkPeak));
+        const rate = desiredGain < this.liveGain ? 0.35 : 0.1;
         this.liveGain = this.liveGain + (desiredGain - this.liveGain) * rate;
       }
 
-      // Compute boosted peak + RMS blend for responsive, realistic voice meter
       const boostedPeak = Math.min(1, chunkPeak * this.liveGain);
       const boostedRms = Math.min(1, rawRms * this.liveGain);
-      const effective = Math.max(boostedRms * 2.2, boostedPeak * 0.85);
+      const effective = Math.max(boostedRms * 2.0, boostedPeak * 0.85);
 
-      // Perceptual dBFS meter: -54 dB => 0%, -4 dB => 100%
       const db = effective > 1e-6 ? 20 * Math.log10(effective) : -100;
-      const normalized = Math.max(0, Math.min(1, (db + 54) / 50));
+      const normalized = Math.max(0, Math.min(1, (db + 52) / 48));
       const pct = Math.round(normalized * 100);
       if (pct > this.maxDbPercent) this.maxDbPercent = pct;
 
@@ -164,7 +157,7 @@ export class WavMicRecorder {
     let workletAttached = false;
     if (this.audioContext.audioWorklet) {
       try {
-        await this.audioContext.audioWorklet.addModule('./pcm-worklet.js?v=3');
+        await this.audioContext.audioWorklet.addModule('./pcm-worklet.js?v=3.1');
         const worklet = new AudioWorkletNode(this.audioContext, 'pcm-capture-processor');
         worklet.port.onmessage = (event) => {
           if (event.data instanceof Float32Array) {
@@ -235,9 +228,11 @@ export class WavMicRecorder {
     }
 
     const merged = mergeFloat32(capturedChunks);
-    const downsampled = downsampleTo16k(merged, sourceSampleRate);
-    const { samples: normalizedSamples, appliedGain } = normalizeSpeechAudio(downsampled, basePreampGain);
-    const wavBytes = encodeWav16BitMono(normalizedSamples, 16000);
+    // Keep crisp 24kHz (preserves full Hebrew consonants up to 12kHz with clean linear resampling!)
+    const targetRate = sourceSampleRate >= 24000 ? 24000 : sourceSampleRate;
+    const resampled = resampleLinear(merged, sourceSampleRate, targetRate);
+    const { samples: cleanSamples, appliedGain } = normalizeCleanLinear(resampled, basePreampGain);
+    const wavBytes = encodeWav16BitMono(cleanSamples, targetRate);
     const wavBlob = new Blob([wavBytes], { type: 'audio/wav' });
     const wavBase64 = uint8ToBase64(wavBytes);
 
@@ -307,36 +302,29 @@ function mergeFloat32(chunks) {
   return result;
 }
 
-function downsampleTo16k(buffer, inputRate) {
-  const targetRate = 16000;
+// Crisp linear interpolation resampler (avoids muffled boxcar artifacts!)
+function resampleLinear(buffer, inputRate, targetRate) {
   if (inputRate === targetRate) return buffer;
   const ratio = inputRate / targetRate;
-  const newLength = Math.max(1, Math.round(buffer.length / ratio));
+  const newLength = Math.max(1, Math.floor(buffer.length / ratio));
   const result = new Float32Array(newLength);
-  let offsetResult = 0;
-  let offsetBuffer = 0;
-  while (offsetResult < result.length) {
-    const nextOffsetBuffer = Math.min(buffer.length, Math.round((offsetResult + 1) * ratio));
-    let accum = 0;
-    let count = 0;
-    for (let i = offsetBuffer; i < nextOffsetBuffer; i++) {
-      accum += buffer[i];
-      count++;
-    }
-    result[offsetResult] = count > 0 ? accum / count : 0;
-    offsetResult++;
-    offsetBuffer = nextOffsetBuffer;
+  for (let i = 0; i < newLength; i++) {
+    const srcIdx = i * ratio;
+    const idx0 = Math.floor(srcIdx);
+    const idx1 = Math.min(buffer.length - 1, idx0 + 1);
+    const frac = srcIdx - idx0;
+    result[i] = buffer[idx0] * (1 - frac) + buffer[idx1] * frac;
   }
   return result;
 }
 
-// High-pass DC/rumble removal + automatic studio-level peak normalization (up to 60x for ultra-quiet voices!)
-function normalizeSpeechAudio(samples, minPreampGain) {
+// Clean linear peak normalization (ZERO nonlinear tanh distortion / ZERO muddiness!)
+function normalizeCleanLinear(samples, maxPreampPref) {
   const n = samples.length;
   const filtered = new Float32Array(n);
 
-  // 1-pole high-pass filter (~80 Hz at 16 kHz) removes DC offset and AC/fan hum before boosting
-  const alpha = 0.969;
+  // Gentle 55Hz high-pass removes DC offset & low rumble without thinning the voice
+  const alpha = 0.986;
   let prevX = 0;
   let prevY = 0;
   let peak = 0;
@@ -351,16 +339,18 @@ function normalizeSpeechAudio(samples, minPreampGain) {
     if (absY > peak) peak = absY;
   }
 
-  // Automatically normalize quiet speech to ~0.90 peak (up to 60x gain!)
-  let appliedGain = minPreampGain;
-  if (peak > 0.00025) {
-    const targetGain = 0.9 / peak;
-    appliedGain = Math.min(60.0, Math.max(minPreampGain, targetGain));
+  // Cap automatic gain to keep noise floor clean & voice sharp (max 14x for normal, up to 22x for whisper mode)
+  const maxAllowedGain = Math.min(24.0, Math.max(12.0, maxPreampPref * 2.5));
+  let appliedGain = 1.0;
+  if (peak > 0.0008) {
+    // Pure linear scale so peaks sit cleanly at 0.85 (-1.4 dBFS) with ZERO clipping or fuzz!
+    appliedGain = Math.min(maxAllowedGain, 0.85 / peak);
   }
 
   const out = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    out[i] = Math.tanh(filtered[i] * appliedGain);
+    const v = filtered[i] * appliedGain;
+    out[i] = v > 0.98 ? 0.98 : v < -0.98 ? -0.98 : v;
   }
   return { samples: out, appliedGain: Number(appliedGain.toFixed(1)) };
 }
@@ -419,7 +409,7 @@ export function base64ToArrayBuffer(base64) {
   return bytes.buffer;
 }
 
-// Master-bus boosted audio playback with speech presence EQ + DynamicsCompressor + Gain
+// Audio Player: Clean neutral playback for user's own recording + Master Boosted playback for TTS
 export class BoostedAudioPlayer {
   constructor() {
     this.ctx = null;
@@ -471,6 +461,31 @@ export class BoostedAudioPlayer {
     } catch {}
   }
 
+  // Pure neutral playback (zero EQ/compression) for playing back user's own microphone recording
+  async playBlobClean(blob) {
+    this.stop();
+    const token = this.playToken;
+    const ctx = this._ensureContext();
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+    const ab = await blob.arrayBuffer();
+    const decoded = await ctx.decodeAudioData(ab.slice(0));
+    if (token !== this.playToken) return;
+
+    const source = ctx.createBufferSource();
+    source.buffer = decoded;
+    source.connect(ctx.destination);
+    this.activeSource = source;
+    return new Promise((resolve) => {
+      source.onended = () => {
+        if (this.activeSource === source) this.activeSource = null;
+        resolve();
+      };
+      source.start(0);
+    });
+  }
+
   async playArrayBuffer(arrayBuffer, { boostLevel = 2, playbackRate = 1.0 } = {}) {
     this.stop();
     const token = this.playToken;
@@ -494,18 +509,18 @@ export class BoostedAudioPlayer {
     presence.type = 'peaking';
     presence.frequency.value = 2800;
     presence.Q.value = 1.1;
-    presence.gain.value = 3.5;
+    presence.gain.value = 3.0;
 
     const compressor = ctx.createDynamicsCompressor();
-    compressor.threshold.value = -18;
+    compressor.threshold.value = -16;
     compressor.knee.value = 18;
-    compressor.ratio.value = 6;
+    compressor.ratio.value = 5;
     compressor.attack.value = 0.005;
     compressor.release.value = 0.15;
 
     const gainNode = ctx.createGain();
-    const gainMap = { 1: 1.0, 2: 1.85, 3: 2.85 };
-    gainNode.gain.value = gainMap[boostLevel] || 1.85;
+    const gainMap = { 1: 1.0, 2: 1.75, 3: 2.6 };
+    gainNode.gain.value = gainMap[boostLevel] || 1.75;
 
     source.connect(highpass);
     highpass.connect(presence);
