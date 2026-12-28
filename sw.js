@@ -1,26 +1,9 @@
-// Service Worker v2: Network-first for app files so updates from GitHub Pages arrive immediately,
-// falling back to cache when offline so Quick Needs always work!
+// Service Worker v3: Network-first with automatic cache cleanup so updates take effect immediately
 
-const CACHE_NAME = 'carebridge-v2';
-const APP_SHELL = [
-  './',
-  './index.html',
-  './styles.css',
-  './app.js',
-  './audio-engine.js',
-  './gemini-client.js',
-  './languages.js',
-  './quick-needs.js',
-  './pcm-worklet.js',
-  './manifest.webmanifest',
-  './icons/icon-192.svg',
-  './icons/icon-512.svg',
-];
+const CACHE_NAME = 'carebridge-v3';
 
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).then(() => self.skipWaiting())
-  );
+self.addEventListener('install', () => {
+  self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
@@ -39,9 +22,8 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin || event.request.method !== 'GET') {
     return;
   }
-  // Network-first so every GitHub Pages fix lands immediately on refresh
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: 'no-cache' })
       .then((response) => {
         if (response && response.status === 200) {
           const clone = response.clone();
