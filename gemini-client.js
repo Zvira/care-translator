@@ -1,5 +1,6 @@
-// Gemini 2026 Interactions API Client (v1beta/interactions)
-// Strictly stateless (store: false) so no prior sentence can ever leak or repeat.
+// Gemini 2026 Interactions API Client v3.1 (v1beta/interactions)
+// Strictly stateless (store: false) with thinking_level: "low" + generous max_output_tokens (4096)
+// so thinking tokens NEVER starve the JSON output!
 
 const INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 
@@ -49,39 +50,113 @@ const TRANSLATION_SCHEMA = {
   ],
 };
 
-// In-memory LRU cache for TTS WAV buffers (key -> ArrayBuffer)
 const ttsCache = new Map();
 const MAX_TTS_CACHE = 60;
 
+// Supports new steps[] schema, legacy outputs[] schema, and convenience output_text
 function extractOutputText(interactionJson) {
-  const steps = Array.isArray(interactionJson?.steps) ? interactionJson.steps : [];
-  const textParts = [];
-  for (let i = steps.length - 1; i >= 0; i--) {
-    if (steps[i]?.type === 'model_output' && Array.isArray(steps[i].content)) {
-      for (const item of steps[i].content) {
-        if (item?.type === 'text' && typeof item.text === 'string') {
-          textParts.push(item.text);
+  if (!interactionJson || typeof interactionJson !== 'object') return '';
+
+  if (typeof interactionJson.output_text === 'string' && interactionJson.output_text.trim()) {
+    return interactionJson.output_text.trim();
+  }
+
+  // New Interactions schema: steps[] -> { type: "model_output", content: [{ type: "text", text }] }
+  if (Array.isArray(interactionJson.steps)) {
+    const textParts = [];
+    for (let i = interactionJson.steps.length - 1; i >= 0; i--) {
+      const step = interactionJson.steps[i];
+      if (step?.type === 'model_output' && Array.isArray(step.content)) {
+        for (const item of step.content) {
+          if (item?.type === 'text' && typeof item.text === 'string') {
+            textParts.push(item.text);
+          }
         }
+        if (textParts.length > 0) return textParts.join('').trim();
       }
-      if (textParts.length > 0) break;
+    }
+    // Fallback: any text block inside any non-thought, non-user_input step
+    for (let i = interactionJson.steps.length - 1; i >= 0; i--) {
+      const step = interactionJson.steps[i];
+      if (step?.type !== 'user_input' && step?.type !== 'thought' && Array.isArray(step?.content)) {
+        for (const item of step.content) {
+          if (typeof item?.text === 'string' && item.text.trim()) {
+            textParts.push(item.text);
+          }
+        }
+        if (textParts.length > 0) return textParts.join('').trim();
+      }
     }
   }
-  return textParts.join('').trim();
+
+  // Legacy Interactions schema fallback: outputs[] -> { type: "text", text }
+  if (Array.isArray(interactionJson.outputs)) {
+    const parts = [];
+    for (const out of interactionJson.outputs) {
+      if (out?.type === 'text' && typeof out.text === 'string') {
+        parts.push(out.text);
+      }
+    }
+    if (parts.length > 0) return parts.join('').trim();
+  }
+
+  return '';
 }
 
 function extractOutputAudioBase64(interactionJson) {
-  const steps = Array.isArray(interactionJson?.steps) ? interactionJson.steps : [];
-  for (let i = steps.length - 1; i >= 0; i--) {
-    if (steps[i]?.type === 'model_output' && Array.isArray(steps[i].content)) {
-      for (let j = steps[i].content.length - 1; j >= 0; j--) {
-        const item = steps[i].content[j];
-        if (item?.type === 'audio' && typeof item.data === 'string' && item.data.length > 0) {
-          return item.data;
+  if (!interactionJson || typeof interactionJson !== 'object') return null;
+
+  if (interactionJson.output_audio?.data) {
+    return interactionJson.output_audio.data;
+  }
+
+  if (Array.isArray(interactionJson.steps)) {
+    for (let i = interactionJson.steps.length - 1; i >= 0; i--) {
+      const step = interactionJson.steps[i];
+      if (step?.type === 'model_output' && Array.isArray(step.content)) {
+        for (let j = step.content.length - 1; j >= 0; j--) {
+          const item = step.content[j];
+          if (item?.type === 'audio' && typeof item.data === 'string' && item.data.length > 0) {
+            return item.data;
+          }
         }
       }
     }
   }
+
+  if (Array.isArray(interactionJson.outputs)) {
+    for (let i = interactionJson.outputs.length - 1; i >= 0; i--) {
+      const out = interactionJson.outputs[i];
+      if (out?.type === 'audio' && typeof out.data === 'string' && out.data.length > 0) {
+        return out.data;
+      }
+    }
+  }
+
   return null;
+}
+
+function describeEmptyResponse(interactionJson) {
+  const status = interactionJson?.status || 'unknown';
+  const stepTypes = Array.isArray(interactionJson?.steps)
+    ? interactionJson.steps.map((s) => s?.type).join(', ')
+    : Array.isArray(interactionJson?.outputs)
+    ? `outputs(${interactionJson.outputs.length})`
+    : Object.keys(interactionJson || {}).join(', ');
+  const errMsg = interactionJson?.error?.message || '';
+  return `סטטוס: ${status} | שלבים: [${stepTypes || 'ריק'}]${errMsg ? ' | ' + errMsg : ''}`;
+}
+
+function buildGenerationConfig(model) {
+  // Always give a generous output budget so thinking tokens never cut off JSON!
+  const cfg = { max_output_tokens: 4096 };
+  // Use "low" thinking for fast, accurate speech repair & translation without overthinking
+  if (model === 'gemini-3.5-flash-lite') {
+    cfg.thinking_level = 'minimal';
+  } else {
+    cfg.thinking_level = 'low';
+  }
+  return cfg;
 }
 
 function parseJsonStrict(rawText) {
@@ -197,9 +272,7 @@ export async function translateAudioWithGemini({
       mime_type: 'application/json',
       schema: TRANSLATION_SCHEMA,
     },
-    generation_config: {
-      max_output_tokens: 700,
-    },
+    generation_config: buildGenerationConfig(model),
   };
 
   let res;
@@ -226,13 +299,13 @@ export async function translateAudioWithGemini({
   const interaction = JSON.parse(text);
   const outputText = extractOutputText(interaction);
   if (!outputText) {
-    throw new Error('השרת החזיר תשובה ריקה ללא טקסט. נסה להקליט שוב.');
+    throw new Error(`השרת החזיר תשובה ללא טקסט (${describeEmptyResponse(interaction)}). נסה להקליט שוב.`);
   }
 
   try {
     return parseJsonStrict(outputText);
   } catch {
-    throw new Error(`לא ניתן לפענח את תשובת ה-AI: ${outputText.slice(0, 120)}`);
+    throw new Error(`לא ניתן לפענח את תשובת ה-AI: ${outputText.slice(0, 140)}`);
   }
 }
 
@@ -270,9 +343,7 @@ export async function translateTextWithGemini({
       mime_type: 'application/json',
       schema: TRANSLATION_SCHEMA,
     },
-    generation_config: {
-      max_output_tokens: 700,
-    },
+    generation_config: buildGenerationConfig(model),
   };
 
   let res;
@@ -299,7 +370,7 @@ export async function translateTextWithGemini({
   const interaction = JSON.parse(text);
   const outputText = extractOutputText(interaction);
   if (!outputText) {
-    throw new Error('השרת החזיר תשובה ריקה.');
+    throw new Error(`השרת החזיר תשובה ריקה (${describeEmptyResponse(interaction)}).`);
   }
   return parseJsonStrict(outputText);
 }
@@ -373,7 +444,6 @@ export async function synthesizeGeminiTts({
     throw new Error('לא התקבל שמע ממודל ההקראה.');
   }
 
-  // Decode base64 WAV to ArrayBuffer and cache it
   const binary = atob(base64Audio);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
@@ -404,9 +474,7 @@ export async function testGeminiConnection(apiKey, model = 'gemini-helium') {
       model,
       store: false,
       input: 'Reply with only the single word: OK',
-      generation_config: {
-        max_output_tokens: 16,
-      },
+      generation_config: buildGenerationConfig(model),
     }),
   });
 
