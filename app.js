@@ -1,12 +1,12 @@
-import { CAREGIVER_LANGUAGES, HEBREW_LANG, getCaregiverLanguage } from './languages.js?v=3.0';
-import { DEFAULT_QUICK_NEEDS } from './quick-needs.js?v=3.0';
-import { WavMicRecorder, BoostedAudioPlayer } from './audio-engine.js?v=3.0';
+import { CAREGIVER_LANGUAGES, HEBREW_LANG, getCaregiverLanguage } from './languages.js?v=3.1';
+import { DEFAULT_QUICK_NEEDS } from './quick-needs.js?v=3.1';
+import { WavMicRecorder, BoostedAudioPlayer } from './audio-engine.js?v=3.1';
 import {
   translateAudioWithGemini,
   translateTextWithGemini,
   synthesizeGeminiTts,
   testGeminiConnection,
-} from './gemini-client.js?v=3.0';
+} from './gemini-client.js?v=3.1';
 
 const STORAGE_KEY = 'carebridge_settings_v1';
 const CUSTOM_CARDS_KEY = 'carebridge_custom_cards_v1';
@@ -330,7 +330,7 @@ function registerServiceWorker() {
       }
     });
     navigator.serviceWorker
-      .register('./sw.js?v=3.0')
+      .register('./sw.js?v=3.1')
       .then((reg) => {
         reg.update().catch(() => {});
       })
@@ -1122,8 +1122,8 @@ async function runThreeSecondMicTest() {
       el.micTestResult.textContent = `⚠️ המיקרופון "${cap?.micLabel || 'ברירת מחדל'}" לא מעביר קול (${cap?.rawPeakDb ?? -100} dB). בחר מיקרופון אחר ברשימה למעלה או העלה עוצמת מיקרופון בהגדרות המכשיר.`;
     } else {
       el.micTestResult.className = 'status-note ok';
-      el.micTestResult.textContent = `✅ נקלט מ-"${cap.micLabel}"! עוצמה: ${cap.peakPercent}% (חומרה ${cap.rawPeakDb}dB, הגברה ×${cap.appliedGain}). משמיע עכשיו...`;
-      await player.playBlob(cap.wavBlob, { boostLevel: settings.boostLevel });
+      el.micTestResult.textContent = `✅ נקלט מ-"${cap.micLabel}"! עוצמה: ${cap.peakPercent}% (חומרה ${cap.rawPeakDb}dB, נרמול נקי ×${cap.appliedGain}). משמיע עכשיו...`;
+      await player.playBlobClean(cap.wavBlob);
     }
   } catch (err) {
     testRecorder.abort();
@@ -1215,7 +1215,7 @@ function bindEvents() {
   const playLastRaw = () => {
     if (!lastRawWavBlob) return;
     player.unlock();
-    player.playBlob(lastRawWavBlob, { boostLevel: settings.boostLevel });
+    player.playBlobClean(lastRawWavBlob);
   };
   el.playRawRecordingBtn.addEventListener('click', playLastRaw);
   el.errorPlayRawBtn.addEventListener('click', playLastRaw);
