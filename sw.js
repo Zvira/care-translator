@@ -1,6 +1,7 @@
-// Service Worker: caches the app shell so the stand phone opens instantly and Quick Needs work offline
+// Service Worker v2: Network-first for app files so updates from GitHub Pages arrive immediately,
+// falling back to cache when offline so Quick Needs always work!
 
-const CACHE_NAME = 'carebridge-v1';
+const CACHE_NAME = 'carebridge-v2';
 const APP_SHELL = [
   './',
   './index.html',
@@ -35,22 +36,19 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  // Never cache external Gemini API requests
-  if (url.origin !== self.location.origin) {
+  if (url.origin !== self.location.origin || event.request.method !== 'GET') {
     return;
   }
+  // Network-first so every GitHub Pages fix lands immediately on refresh
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      const networkFetch = fetch(event.request)
-        .then((response) => {
-          if (response && response.status === 200) {
-            const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-          }
-          return response;
-        })
-        .catch(() => cached);
-      return cached || networkFetch;
-    })
+    fetch(event.request)
+      .then((response) => {
+        if (response && response.status === 200) {
+          const clone = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        }
+        return response;
+      })
+      .catch(() => caches.match(event.request))
   );
 });
