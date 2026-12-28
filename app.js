@@ -1,12 +1,12 @@
-import { CAREGIVER_LANGUAGES, HEBREW_LANG, getCaregiverLanguage } from './languages.js';
-import { DEFAULT_QUICK_NEEDS } from './quick-needs.js';
-import { WavMicRecorder, BoostedAudioPlayer } from './audio-engine.js';
+import { CAREGIVER_LANGUAGES, HEBREW_LANG, getCaregiverLanguage } from './languages.js?v=3.0';
+import { DEFAULT_QUICK_NEEDS } from './quick-needs.js?v=3.0';
+import { WavMicRecorder, BoostedAudioPlayer } from './audio-engine.js?v=3.0';
 import {
   translateAudioWithGemini,
   translateTextWithGemini,
   synthesizeGeminiTts,
   testGeminiConnection,
-} from './gemini-client.js';
+} from './gemini-client.js?v=3.0';
 
 const STORAGE_KEY = 'carebridge_settings_v1';
 const CUSTOM_CARDS_KEY = 'carebridge_custom_cards_v1';
@@ -20,7 +20,7 @@ const DEFAULT_SETTINGS = {
   slowSpeech: false,
   fontSize: 'large', // normal | large | xlarge
   micDeviceId: '',
-  micPreampGain: 4.0,
+  micPreampGain: 6.0,
   disableNoiseSuppression: true,
   recEngine: 'gemini-audio', // gemini-audio | browser-stt
   aiModel: 'gemini-helium',
@@ -322,7 +322,19 @@ async function initWakeLock() {
 
 function registerServiceWorker() {
   if ('serviceWorker' in navigator && window.isSecureContext) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!reloaded) {
+        reloaded = true;
+        window.location.reload();
+      }
+    });
+    navigator.serviceWorker
+      .register('./sw.js?v=3.0')
+      .then((reg) => {
+        reg.update().catch(() => {});
+      })
+      .catch(() => {});
   }
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
@@ -378,8 +390,9 @@ function applySettingsToUI() {
   el.apiKeyInput.value = settings.apiKey;
   el.micPreampSelect.value = String(settings.micPreampGain);
   if (!el.micPreampSelect.value) {
-    settings.micPreampGain = 4.0;
-    el.micPreampSelect.value = '4.0';
+    settings.micPreampGain = 6.0;
+    el.micPreampSelect.value = '6.0';
+    saveSettings();
   }
   el.disableNsCheckbox.checked = Boolean(settings.disableNoiseSuppression);
   el.recEngineSelect.value = settings.recEngine;
@@ -483,7 +496,7 @@ async function startRecording(direction) {
     // Always capture real mic PCM simultaneously so we have real volume level + playback + WAV fallback!
     await recorder.start({
       deviceId: settings.micDeviceId,
-      preampGain: Number(settings.micPreampGain) || 4.0,
+      preampGain: Number(settings.micPreampGain) || 6.0,
       disableNoiseSuppression: settings.disableNoiseSuppression,
       onLevel: (level, pct) => {
         el.recLevelPct.textContent = `${pct}%`;
@@ -589,7 +602,7 @@ async function stopRecordingAndTranslate() {
   }
 
   lastRawWavBlob = capture.wavBlob;
-  const diagText = `הוקלטו ${capture.durationSec.toFixed(1)} שנ׳ • עוצמה ${capture.peakPercent}% • הגברה אוטומטית ×${capture.appliedGain || 1} • ${capture.sizeKb} KB`;
+  const diagText = `הוקלטו ${capture.durationSec.toFixed(1)} שנ׳ • עוצמה ${capture.peakPercent}% • אות חומרה ${capture.rawPeakDb}dB • הגברה ×${capture.appliedGain || 1} • ${capture.micLabel || ''}`;
 
   if (capture.durationSec < 0.35) {
     showVoiceError('ההקלטה הייתה קצרה מדי (פחות מחצי שנייה). לחץ, דבר משפט, ואז לחץ שוב לעצירה.', diagText);
@@ -1093,7 +1106,7 @@ async function runThreeSecondMicTest() {
   try {
     await testRecorder.start({
       deviceId: el.micDeviceSelect.value,
-      preampGain: Number(el.micPreampSelect.value) || 4.0,
+      preampGain: Number(el.micPreampSelect.value) || 6.0,
       disableNoiseSuppression: el.disableNsCheckbox.checked,
       onLevel: (_level, pct) => {
         el.micTestBar.style.width = `${pct}%`;
@@ -1104,12 +1117,12 @@ async function runThreeSecondMicTest() {
     const cap = testRecorder.stop();
     await refreshMicDevices();
 
-    if (!cap || !cap.wavBlob || cap.rawPeak < 0.0002) {
+    if (!cap || !cap.wavBlob || cap.rawPeak < 0.00015) {
       el.micTestResult.className = 'status-note err';
-      el.micTestResult.textContent = `⚠️ לא נקלט אות מהמיקרופון (0%). בחר מיקרופון אחר ברשימה למעלה או בדוק שהמיקרופון לא מושתק בהגדרות Windows/אנדרואיד.`;
+      el.micTestResult.textContent = `⚠️ המיקרופון "${cap?.micLabel || 'ברירת מחדל'}" לא מעביר קול (${cap?.rawPeakDb ?? -100} dB). בחר מיקרופון אחר ברשימה למעלה או העלה עוצמת מיקרופון בהגדרות המכשיר.`;
     } else {
       el.micTestResult.className = 'status-note ok';
-      el.micTestResult.textContent = `✅ המיקרופון עובד! עוצמה: ${cap.peakPercent}% (הגברה אוטומטית ×${cap.appliedGain}, ${cap.sizeKb} KB). משמיע עכשיו...`;
+      el.micTestResult.textContent = `✅ נקלט מ-"${cap.micLabel}"! עוצמה: ${cap.peakPercent}% (חומרה ${cap.rawPeakDb}dB, הגברה ×${cap.appliedGain}). משמיע עכשיו...`;
       await player.playBlob(cap.wavBlob, { boostLevel: settings.boostLevel });
     }
   } catch (err) {
@@ -1375,7 +1388,7 @@ function bindEvents() {
   el.saveSettingsBtn.addEventListener('click', () => {
     settings.apiKey = el.apiKeyInput.value.trim();
     settings.micDeviceId = el.micDeviceSelect.value;
-    settings.micPreampGain = Number(el.micPreampSelect.value) || 4.0;
+    settings.micPreampGain = Number(el.micPreampSelect.value) || 6.0;
     settings.disableNoiseSuppression = el.disableNsCheckbox.checked;
     settings.recEngine = el.recEngineSelect.value;
     settings.aiModel = el.aiModelSelect.value;
