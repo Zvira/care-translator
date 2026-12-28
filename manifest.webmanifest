@@ -1,0 +1,27 @@
+{
+  "name": "עמדת תרגום ביתית — CareBridge",
+  "short_name": "תרגום ביתי",
+  "description": "עמדת תרגום קולית וטקסטואלית נגישה לעברית ושפות הודיות לטיפול ביתי",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F5F7FB",
+  "theme_color": "#1D4ED8",
+  "lang": "he",
+  "dir": "rtl",
+  "icons": [
+    {
+      "src": "./icons/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
