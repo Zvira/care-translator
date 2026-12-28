@@ -20,7 +20,7 @@ const DEFAULT_SETTINGS = {
   slowSpeech: false,
   fontSize: 'large', // normal | large | xlarge
   micDeviceId: '',
-  micPreampGain: 2.2,
+  micPreampGain: 4.0,
   disableNoiseSuppression: true,
   recEngine: 'gemini-audio', // gemini-audio | browser-stt
   aiModel: 'gemini-helium',
@@ -377,6 +377,10 @@ function applySettingsToUI() {
   // Sync Settings dialog inputs
   el.apiKeyInput.value = settings.apiKey;
   el.micPreampSelect.value = String(settings.micPreampGain);
+  if (!el.micPreampSelect.value) {
+    settings.micPreampGain = 4.0;
+    el.micPreampSelect.value = '4.0';
+  }
   el.disableNsCheckbox.checked = Boolean(settings.disableNoiseSuppression);
   el.recEngineSelect.value = settings.recEngine;
   el.aiModelSelect.value = settings.aiModel;
@@ -479,7 +483,7 @@ async function startRecording(direction) {
     // Always capture real mic PCM simultaneously so we have real volume level + playback + WAV fallback!
     await recorder.start({
       deviceId: settings.micDeviceId,
-      preampGain: Number(settings.micPreampGain) || 2.2,
+      preampGain: Number(settings.micPreampGain) || 4.0,
       disableNoiseSuppression: settings.disableNoiseSuppression,
       onLevel: (level, pct) => {
         el.recLevelPct.textContent = `${pct}%`;
@@ -585,16 +589,16 @@ async function stopRecordingAndTranslate() {
   }
 
   lastRawWavBlob = capture.wavBlob;
-  const diagText = `הוקלטו ${capture.durationSec.toFixed(1)} שנ׳ • עוצמה ${capture.peakPercent}% • ${capture.sizeKb} KB WAV`;
+  const diagText = `הוקלטו ${capture.durationSec.toFixed(1)} שנ׳ • עוצמה ${capture.peakPercent}% • הגברה אוטומטית ×${capture.appliedGain || 1} • ${capture.sizeKb} KB`;
 
   if (capture.durationSec < 0.35) {
     showVoiceError('ההקלטה הייתה קצרה מדי (פחות מחצי שנייה). לחץ, דבר משפט, ואז לחץ שוב לעצירה.', diagText);
     return;
   }
 
-  if (capture.peakPercent < 2 && !browserLiveTranscript) {
+  if (capture.rawPeak < 0.0002 && !browserLiveTranscript) {
     showVoiceError(
-      'המיקרופון הקליט שקט מוחלט (0–1%). בדוק שהמיקרופון לא מושתק או הרץ בדיקת מיקרופון בהגדרות (⚙️).',
+      'המיקרופון הקליט שקט דיגיטלי מוחלט (אין אות מהחומרה). בדוק שהמיקרופון לא מושתק במערכת או בחר מיקרופון אחר בהגדרות (⚙️).',
       diagText
     );
     return;
@@ -1089,7 +1093,7 @@ async function runThreeSecondMicTest() {
   try {
     await testRecorder.start({
       deviceId: el.micDeviceSelect.value,
-      preampGain: Number(el.micPreampSelect.value) || 2.2,
+      preampGain: Number(el.micPreampSelect.value) || 4.0,
       disableNoiseSuppression: el.disableNsCheckbox.checked,
       onLevel: (_level, pct) => {
         el.micTestBar.style.width = `${pct}%`;
@@ -1100,12 +1104,12 @@ async function runThreeSecondMicTest() {
     const cap = testRecorder.stop();
     await refreshMicDevices();
 
-    if (!cap || !cap.wavBlob || cap.peakPercent < 2) {
+    if (!cap || !cap.wavBlob || cap.rawPeak < 0.0002) {
       el.micTestResult.className = 'status-note err';
-      el.micTestResult.textContent = `⚠️ לא נקלט קול (עוצמה ${cap?.peakPercent || 0}%). נסה לבחור מיקרופון אחר ברשימה למעלה או לבדוק שהמיקרופון לא מושתק.`;
+      el.micTestResult.textContent = `⚠️ לא נקלט אות מהמיקרופון (0%). בחר מיקרופון אחר ברשימה למעלה או בדוק שהמיקרופון לא מושתק בהגדרות Windows/אנדרואיד.`;
     } else {
       el.micTestResult.className = 'status-note ok';
-      el.micTestResult.textContent = `✅ המיקרופון עובד מצוין! עוצמה: ${cap.peakPercent}% (${cap.sizeKb} KB WAV). משמיע עכשיו את מה שהוקלט...`;
+      el.micTestResult.textContent = `✅ המיקרופון עובד! עוצמה: ${cap.peakPercent}% (הגברה אוטומטית ×${cap.appliedGain}, ${cap.sizeKb} KB). משמיע עכשיו...`;
       await player.playBlob(cap.wavBlob, { boostLevel: settings.boostLevel });
     }
   } catch (err) {
@@ -1371,7 +1375,7 @@ function bindEvents() {
   el.saveSettingsBtn.addEventListener('click', () => {
     settings.apiKey = el.apiKeyInput.value.trim();
     settings.micDeviceId = el.micDeviceSelect.value;
-    settings.micPreampGain = Number(el.micPreampSelect.value) || 2.2;
+    settings.micPreampGain = Number(el.micPreampSelect.value) || 4.0;
     settings.disableNoiseSuppression = el.disableNsCheckbox.checked;
     settings.recEngine = el.recEngineSelect.value;
     settings.aiModel = el.aiModelSelect.value;
